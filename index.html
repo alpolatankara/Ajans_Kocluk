@@ -754,7 +754,7 @@ function dbNormalize(db){
   return db;
 }
 /* ---------- Depolama katmanı: şifreli saklama + otomatik yedek ---------- */
-const SURUM = "3.26.0";
+const SURUM = "3.26.1";
 const LS_ENV = "akp_env_v1";          // anahtar zarfı: veri anahtarı (DEK) şifre / güvenlik sorusu / kurtarma kodu ile sarılır
 const LS_DEVKEY = "akp_devkey_v1";    // "şifre sorulmasın" tercihinde cihazda saklanan veri anahtarı
 const LS_SURUM = "akp_surum";
@@ -2778,10 +2778,13 @@ function renderSeans(){
   })));
 }
 
-/* ---- v3.26.0: Veli bilgilendirme yazısı ---- */
+/* ---- v3.26.1: Veli bilgilendirme yazısı (düz yazı) ---- */
 const VY_PERIYOT = [["hafta","Her hafta",7],["iki","2 haftada bir",14],["ay","Her ay",30],["ozel","Özel (gün)",0]];
-const VY_BOLUMLER = [["nokta","Geldiğimiz nokta"],["bilmek","Velinin bilmesi gerekenler"],["ortak","Ortak hareket edeceğimiz konular"],["plan","Önümüzdeki dönem planı"],["kapanis","Kapanış"]];
-let VY_ED = null, VY_ONIZ = true;
+let VY_ED = null, VY_ONIZ = true, VY_SAYAC = 0;
+const VY_DUZ0 = {boyut:10.5, aralik:1.5, kenar:"std", hiza:"justify", imza:false};
+function vyDuzen(){ const a = (DB.ayar && DB.ayar.vyDuzen) || {}; return Object.assign({}, VY_DUZ0, a); }
+function vyDuzenYaz(k,v){ DB.ayar.vyDuzen = Object.assign({}, vyDuzen(), {[k]:v}); save(); }
+function vySablonlar(){ if(!Array.isArray(DB.ayar.vySablon)) DB.ayar.vySablon = []; return DB.ayar.vySablon; }
 function vyListe(s){ return (DB.veliyazi[s.id] = DB.veliyazi[s.id] || []); }
 function vyAyar(s){ s.vyPeriyot = s.vyPeriyot||"ay"; return {p:s.vyPeriyot, g:+s.vyGun||30}; }
 function vyGun(s){ const a = vyAyar(s); if(a.p==="ozel") return Math.max(1,a.g); const x = VY_PERIYOT.find(y=>y[0]===a.p); return x?x[2]:30; }
@@ -2789,101 +2792,105 @@ function vySonTarih(s){ const L = vyListe(s).filter(x=>!x.taslak); return L.leng
 function vyZamaniGeldi(s){ const so = vySonTarih(s); if(!so) return (DB.seans[s.id]||[]).length>0 && (s.kayit?ajIsoEkle(s.kayit,vyGun(s))<=todayIso():true); return ajIsoEkle(so,vyGun(s))<=todayIso(); }
 function vyHitap(s){ const v = (s.veliAd||"").trim(); return v ? "Merhaba "+v+"," : "Merhaba,"; }
 function vyIlkAd(s){ return String(s.ad||"").trim().split(/\s+/)[0]||"öğrencimiz"; }
-function vyTaslak(s, bas, bit){
-  const ad = vyIlkAd(s), L = (DB.seans[s.id]||[]).filter(x=>(!bas||x.tarih>=bas)&&(!bit||x.tarih<=bit)).sort((a,b)=>String(a.tarih).localeCompare(String(b.tarih)));
-  const konu = L.map(x=>x.konu).filter(Boolean), g = L.reduce((a,x)=>a.concat(snGorevler(x)),[]), yap = g.filter(y=>y.d), acik = g.filter(y=>!y.d);
-  let nokta = "Bu dönemde "+ad+" ile "+(L.length?L.length+" seans yaptık":"düzenli çalıştık")+". ";
-  nokta += konu.length ? "Konuştuğumuz başlıca konular: "+konu.slice(-4).join("; ")+". " : "";
-  nokta += yap.length ? "Belirlediğimiz çalışma görevlerinden "+yap.length+" tanesini "+(acik.length?"tamamladı, "+acik.length+" tanesi üzerinde çalışmaya devam ediyoruz.":"tamamladı, bunun için kendisini tebrik ediyorum.") : (acik.length?"Belirlediğimiz çalışma görevleri üzerinde birlikte ilerliyoruz.":"");
-  const bilmek = "• "+ad+" şu an sürecin alışma ve düzen kurma aşamasında; bu dönemde küçük ama düzenli adımlar bizim için en değerli ilerleme.\n• Notlardaki ya da denemelerdeki dalgalanmalar bu aşamada normal; asıl takip ettiğimiz şey çalışma düzeni ve istikrar.";
-  const ortak = acik.length ? acik.slice(0,4).map(y=>"• "+y.t).join("\n") : "• Evde "+ad+"’in çalışma saatlerine ve uyku düzenine destek olmanız bize çok yardımcı olur.\n• Baskı kurmadan, ne kadar çalıştığını değil neyi anlayıp neyi anlamadığını konuşmak iyi bir yol olur.";
-  const sn = L.filter(x=>x.sonTarih).slice(-1)[0];
-  const plan = (sn&&sn.sonraki?sn.sonraki+(sn.sonTarih?" ("+trDate(sn.sonTarih)+")":"")+"\n":"")+"Önümüzdeki dönemde mevcut düzeni koruyup eksik gördüğümüz alanlara odaklanacağız.";
-  const kapanis = "Aklınıza takılan her şeyi çekinmeden benimle paylaşabilirsiniz. Birlikte çalışmaktan memnuniyet duyuyorum. Sağlıklı günler dilerim.";
-  return {nokta, bilmek, ortak, plan, kapanis};
+const VY_ESKI = [["nokta","Geldiğimiz nokta"],["bilmek","Velinin bilmesi gerekenler"],["ortak","Ortak hareket edeceğimiz konular"],["plan","Önümüzdeki dönem planı"],["kapanis","Kapanış"]];
+function vyMetin(y){ // v3.26.0 bölümlü kayıtları tek metne çevirir
+  if(typeof y.metin==="string") return y.metin;
+  const p = []; (y.bol||VY_ESKI.map(b=>b[0])).forEach(k=>{ const b = VY_ESKI.find(x=>x[0]===k); const o = (y.ozel||[]).find(z=>z.id===k); const ad = b?b[1]:(o&&o.ad), t = b?y[k]:(o&&o.t); if(t&&String(t).trim()) p.push("# "+ad+"\n"+String(t).trim()); });
+  y.metin = p.join("\n\n"); return y.metin;
 }
-function vyYeni(s, bos){
-  const n = new Date(); const bit = todayIso(); const so = vySonTarih(s); const bas = so ? ajIsoEkle(so,1) : (s.kayit||ajIsoEkle(bit,-vyGun(s)));
-  const b = bos ? {nokta:"",bilmek:"",ortak:"",plan:"",kapanis:"Sorularınız olursa çekinmeden yazabilirsiniz. Sağlıklı günler dilerim."} : vyTaslak(s,bas,bit);
-  const y = Object.assign({id:yeniId("vy"), tarih:bit, donemBas:bas, donemBit:bit, baslik:"Veli bilgilendirme yazısı", taslak:true, bol:VY_BOLUMLER.map(x=>x[0]), ozel:[]}, b);
+function vyYerTut(s, m){ return String(m||"").replace(/\{öğrenci\}/gi, vyIlkAd(s)).replace(/\{veli\}/gi, (s.veliAd||"").trim()||"Veli").replace(/\{tarih\}/gi, "").replace(/\{dönem\}/gi, ""); }
+function vyYerTutY(s, y){ const don = vyDonem(y); return vyYerTut(s, vyMetin(y)).replace(/\{tarih\}/gi,trDate(y.tarih)).replace(/\{dönem\}/gi,don); }
+function vyDonem(y){ return (y.donemBas||y.donemBit) ? ((y.donemBas?trDate(y.donemBas):"")+" – "+(y.donemBit?trDate(y.donemBit):"")) : ""; }
+function vyGovde(metin){ // düz metin -> html: boş satır = paragraf, "# " = başlık, "- " = madde
+  const bloklar = String(metin||"").replace(/\r/g,"").split(/\n\s*\n/); const out = [];
+  bloklar.forEach(b=>{ const sat = b.split("\n").map(a=>a.replace(/\s+$/,"")).filter(a=>a.trim()); if(!sat.length) return;
+    let i = 0, par = [];
+    const bosalt = ()=>{ if(par.length){ out.push(`<p>${par.map(esc).join("<br>")}</p>`); par = []; } };
+    while(i<sat.length){ const a = sat[i].trim();
+      if(/^#\s+/.test(a)){ bosalt(); out.push(`<h3 class="vy-h">${esc(a.replace(/^#\s+/,""))}</h3>`); i++; }
+      else if(/^[-•*]\s+/.test(a)){ bosalt(); const li = []; while(i<sat.length && /^[-•*]\s+/.test(sat[i].trim())){ li.push(sat[i].trim().replace(/^[-•*]\s+/,"")); i++; } out.push(`<ul>${li.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`); }
+      else { par.push(a); i++; } }
+    bosalt(); });
+  return out.join("");
+}
+function vyYeni(s, sablon){
+  const bit = todayIso(), so = vySonTarih(s);
+  const y = {id:yeniId("vy"), tarih:bit, donemBas:"", donemBit:"", baslik:"Veli bilgilendirme yazısı", taslak:true, metin:sablon?sablon.metin:""};
   vyListe(s).push(y); save(); return y;
 }
 function vyBelge(s, y){
-  const kisa = vyIlkAd(s), ozel = (y.ozel||[]).map(o=>({k:o.id, ad:o.ad, t:o.t}));
-  const sirala = (y.bol||VY_BOLUMLER.map(b=>b[0])).map(k=>{ const b = VY_BOLUMLER.find(x=>x[0]===k); if(b) return {ad:b[1], t:y[k]||"", k}; const o = ozel.find(z=>z.k===k); return o?{ad:o.ad, t:o.t, k}:null; }).filter(Boolean).filter(x=>String(x.t).trim());
-  const kutu = x=>{ const satir = String(x.t).split(/\n/).map(a=>a.trim()).filter(Boolean); const liste = satir.every(a=>/^[•\-*]\s*/.test(a)) && satir.length>1; return `<div class="vy-s"><div class="vy-e">${esc(x.ad)}</div>${liste?`<ul>${satir.map(a=>`<li>${esc(a.replace(/^[•\-*]\s*/,""))}</li>`).join("")}</ul>`:satir.map(a=>/^[•\-*]\s*/.test(a)?`<p class="vy-m">${esc(a)}</p>`:`<p>${esc(a)}</p>`).join("")}</div>`; };
-  const don = y.donemBas||y.donemBit ? (y.donemBas?trDate(y.donemBas):"")+" – "+(y.donemBit?trDate(y.donemBit):"") : "";
-  return VY_CSS+`<div class="pg">${pHead(y.baslik||"Veli bilgilendirme yazısı", don)}
-    <div class="vy-meta"><div><span>Öğrenci</span><b>${esc(s.ad)}${s.sinif?" · "+esc(String(s.sinif))+". sınıf":""}</b></div><div><span>Tarih</span><b>${trDate(y.tarih)}</b></div><div><span>Dönem</span><b>${esc(don||"–")}</b></div></div>
-    <p class="vy-hitap">${esc(vyHitap(s))}</p>${sirala.map(kutu).join("")}
-    <div class="vy-imza"><span>Saygılarımla,</span><b>${esc(s.koc||antetAyar().koc||"")}</b><span>Ajans Koçluk ve Kariyer Planlama</span></div>${pFoot()}</div>`;
-}
-const VY_CSS = `<style>
-  .vy-meta{display:flex;gap:6pt;margin:2pt 0 10pt}.vy-meta>div{flex:1;border:.6pt solid #c9d3dc;border-radius:3pt;padding:4pt 7pt;background:#f7f9fa}
+  const d = vyDuzen(), don = vyDonem(y), kenar = {dar:"0",std:"3mm",genis:"10mm"}[d.kenar]||"3mm";
+  const css = `<style>
+  .vy-meta{display:flex;gap:6pt;margin:2pt 0 12pt}.vy-meta>div{flex:1;border:.6pt solid #c9d3dc;border-radius:3pt;padding:4pt 7pt;background:#f7f9fa}
   .vy-meta span{display:block;font-size:7.4pt;text-transform:uppercase;letter-spacing:.04em;color:#5d7082}.vy-meta b{font-size:9.6pt;color:#14283a}
-  .vy-hitap{font-size:10.5pt;margin:0 0 8pt;color:#14283a}
-  .vy-s{margin:0 0 8pt;padding:0 0 0 8pt;border-left:2.5pt solid #2f6f5e;break-inside:avoid;page-break-inside:avoid}
-  .vy-e{font-size:8pt;text-transform:uppercase;letter-spacing:.05em;color:#2f6f5e;font-weight:600;margin:0 0 2pt}
-  .vy-s p{margin:0 0 3pt;font-size:10pt;line-height:1.55;color:#14283a;overflow-wrap:anywhere}.vy-s p.vy-m{padding-left:6pt}
-  .vy-s ul{margin:0;padding-left:13pt}.vy-s li{font-size:10pt;line-height:1.5;margin:0 0 2pt;color:#14283a}
-  .vy-imza{margin:12pt 0 0;font-size:10pt;color:#14283a;break-inside:avoid}.vy-imza span{display:block;color:#34495c}.vy-imza b{display:block;margin:14pt 0 1pt;font-size:10.5pt}
-</style>`;
+  .vy-wrap{padding:0 ${kenar};font-size:${d.boyut}pt;line-height:${d.aralik};text-align:${d.hiza==="left"?"left":"justify"};hyphens:auto;color:#14283a}
+  .vy-wrap p{margin:0 0 ${(d.boyut*0.7).toFixed(1)}pt;overflow-wrap:anywhere}
+  .vy-wrap .vy-h{font-size:${d.boyut+0.5}pt;font-weight:700;margin:${(d.boyut*0.9).toFixed(1)}pt 0 ${(d.boyut*0.3).toFixed(1)}pt;text-align:left;color:#14283a;break-after:avoid}
+  .vy-wrap ul{margin:0 0 ${(d.boyut*0.7).toFixed(1)}pt;padding-left:15pt}.vy-wrap li{margin:0 0 2pt}
+  .vy-imza{margin:14pt 0 0;break-inside:avoid;text-align:left}.vy-imza span{display:block;color:#34495c}.vy-imza b{display:block;margin:${d.imza?"34pt":"6pt"} 0 1pt;font-size:${d.boyut+0.5}pt}
+  </style>`;
+  const meta = `<div class="vy-meta"><div><span>Öğrenci</span><b>${esc(s.ad)}${s.sinif?" · "+esc(String(s.sinif))+". sınıf":""}</b></div><div><span>Tarih</span><b>${trDate(y.tarih)}</b></div>${don?`<div><span>Dönem</span><b>${esc(don)}</b></div>`:""}</div>`;
+  return css+`<div class="pg">${pHead(y.baslik||"Veli bilgilendirme yazısı", don)}${meta}<div class="vy-wrap">${vyGovde(vyYerTutY(s,y))}
+    <div class="vy-imza"><span>Saygılarımla,</span><b>${esc(s.koc||antetAyar().koc||"")}</b><span>Ajans Koçluk ve Kariyer Planlama</span></div></div>${pFoot()}</div>`;
+}
 function vyMesaj(s, y){
-  const kisa = vyIlkAd(s); const d = y.donemBas||y.donemBit ? " ("+(y.donemBas?trDate(y.donemBas):"")+" – "+(y.donemBit?trDate(y.donemBit):"")+")" : "";
-  return vyHitap(s)+"\n"+kisa+" ile ilgili bilgilendirme yazımızı hazırladım"+d+". Ekteki dosyada geldiğimiz noktayı, bilmeniz gerekenleri ve birlikte yapacaklarımızı bulabilirsiniz. Sorularınız olursa çekinmeden yazabilirsiniz."+(s.koc?"\n"+s.koc:"")+mesajWeb();
+  const kisa = vyIlkAd(s); const d = vyDonem(y) ? " ("+vyDonem(y)+")" : "";
+  return vyHitap(s)+"\n"+kisa+" ile ilgili bilgilendirme yazımızı hazırladım"+d+". Ekteki dosyada geldiğimiz noktayı ve birlikte yapacaklarımızı bulabilirsiniz. Sorularınız olursa çekinmeden yazabilirsiniz."+(s.koc?"\n"+s.koc:"")+mesajWeb();
 }
 function renderVeliYazi(){
   const s = stu(), L = vyListe(s).slice().sort((a,b)=>String(b.tarih).localeCompare(String(a.tarih))||String(b.id).localeCompare(String(a.id)));
   const y = VY_ED ? vyListe(s).find(x=>x.id===VY_ED) : null; if(VY_ED && !y) VY_ED = null;
-  const a = vyAyar(s), son = vySonTarih(s), sonraki = son ? ajIsoEkle(son, vyGun(s)) : "";
+  const a = vyAyar(s), son = vySonTarih(s), sonraki = son ? ajIsoEkle(son, vyGun(s)) : "", SB = vySablonlar();
   if(!y){
     $("panel").innerHTML = `<div class="colhead"><h2>${esc(s.ad)}: veli bilgilendirme yazıları</h2><span class="muted">${son?"Son yazı: "+trDate(son)+" · Sonraki: "+trDate(sonraki):"Henüz yazı gönderilmedi"}</span></div>
-      <div class="box"><h3 style="margin:0 0 4px">Yeni yazı</h3><p class="hint" style="margin:0 0 8px">Geldiğimiz noktayı, velinin bilmesi gerekenleri ve ortak hareket edeceğiniz konuları anlatan antetli yazı. Panel verisinden bir taslak hazırlayabilir ya da kendi yazınızı ekleyebilirsiniz.</p>
-        <div class="actions"><button class="btn primary" id="vyTaslak" type="button">Panel verisinden taslak hazırla</button><button class="btn" id="vyBos" type="button">Kendi yazımı ekleyeceğim</button></div></div>
+      <div class="box"><h3 style="margin:0 0 4px">Yeni yazı</h3><p class="hint" style="margin:0 0 8px">Yazıyı kendiniz yazar ya da yapıştırırsınız; panel onu antetli A4 sayfaya yerleştirir.</p>
+        <div class="actions"><button class="btn primary" id="vyBos" type="button">Yeni yazı</button>${SB.length?`<select id="vySbSec" aria-label="Şablon">${SB.map(b=>`<option value="${b.id}">${esc(b.ad)}</option>`).join("")}</select><button class="btn" id="vySbYeni" type="button">Şablondan başla</button>`:""}</div>
+        ${SB.length?`<details style="margin-top:8px"><summary class="muted">Şablonlarım (${SB.length})</summary>${SB.map(b=>`<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span style="flex:1">${esc(b.ad)}</span><button class="btn small" data-sbsil="${b.id}" type="button">Sil</button></div>`).join("")}</details>`:""}</div>
       <div class="box"><h3 style="margin:0 0 4px">Düzenli gönderim</h3><div class="form"><div class="field"><label for="vyPer">Periyot</label><select id="vyPer">${VY_PERIYOT.map(p=>`<option value="${p[0]}"${p[0]===a.p?" selected":""}>${p[1]}</option>`).join("")}</select></div><div class="field" id="vyGunF"${a.p==="ozel"?"":' style="display:none"'}><label for="vyGun">Kaç günde bir</label><input id="vyGun" type="number" min="1" max="120" value="${a.g}"></div></div><p class="hint" style="margin:6px 0 0">Yazı zamanı gelince Bugün ekranında hatırlatılır. Sonraki yazı: <b>${sonraki?trDate(sonraki):"ilk yazıdan sonra belli olur"}</b></p></div>
-      ${L.length?`<h3 style="margin:14px 0 6px">Yazılar (${L.length})</h3>`+L.map(x=>`<div class="box"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${trDate(x.tarih)}</b><span class="muted">${x.donemBas?trDate(x.donemBas):""}${x.donemBit?" – "+trDate(x.donemBit):""}</span>${x.taslak?`<span class="badge">Taslak</span>`:`<span class="badge" style="background:#2e8b57;color:#fff">Gönderildi</span>`}</div><div class="actions" style="margin-top:6px"><button class="btn small primary" data-vyac="${x.id}">Aç / düzenle</button><button class="btn small" data-vykop="${x.id}">Kopyasını oluştur</button><button class="btn small" data-vysil="${x.id}">Sil</button></div></div>`).join(""):'<div class="empty">Bu öğrenci için henüz veli yazısı yok.</div>'}`;
-    $("vyTaslak").addEventListener("click",()=>{ VY_ED = vyYeni(s,false).id; renderVeliYazi(); });
-    $("vyBos").addEventListener("click",()=>{ VY_ED = vyYeni(s,true).id; renderVeliYazi(); });
+      ${L.length?`<h3 style="margin:14px 0 6px">Yazılar (${L.length})</h3>`+L.map(x=>`<div class="box"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${trDate(x.tarih)}</b><span class="muted">${esc(vyDonem(x))}</span>${x.taslak?`<span class="badge">Taslak</span>`:`<span class="badge" style="background:#2e8b57;color:#fff">Gönderildi</span>`}</div><div class="actions" style="margin-top:6px"><button class="btn small primary" data-vyac="${x.id}">Aç / düzenle</button><button class="btn small" data-vykop="${x.id}">Kopyasını oluştur</button><button class="btn small" data-vysil="${x.id}">Sil</button></div></div>`).join(""):'<div class="empty">Bu öğrenci için henüz veli yazısı yok.</div>'}`;
+    $("vyBos").addEventListener("click",()=>{ VY_ED = vyYeni(s,null).id; renderVeliYazi(); });
+    if($("vySbYeni")) $("vySbYeni").addEventListener("click",()=>{ const b = SB.find(x=>x.id===$("vySbSec").value); VY_ED = vyYeni(s,b).id; renderVeliYazi(); });
+    document.querySelectorAll("[data-sbsil]").forEach(b=>b.addEventListener("click",()=>armDel(b,()=>{ DB.ayar.vySablon = vySablonlar().filter(x=>x.id!==b.dataset.sbsil); save(); renderVeliYazi(); toast("Şablon silindi"); })));
     $("vyPer").addEventListener("change",()=>{ s.vyPeriyot = $("vyPer").value; save(); renderVeliYazi(); });
     if($("vyGun")) $("vyGun").addEventListener("change",()=>{ s.vyGun = Math.max(1,Math.min(120,+$("vyGun").value||30)); save(); renderVeliYazi(); });
     document.querySelectorAll("[data-vyac]").forEach(b=>b.addEventListener("click",()=>{ VY_ED = b.dataset.vyac; renderVeliYazi(); }));
-    document.querySelectorAll("[data-vykop]").forEach(b=>b.addEventListener("click",()=>{ const k = vyListe(s).find(x=>x.id===b.dataset.vykop); if(!k) return; const c = kopya(k); c.id = yeniId("vy"); c.taslak = true; c.tarih = todayIso(); delete c._m; vyListe(s).push(c); save(); VY_ED = c.id; renderVeliYazi(); }));
+    document.querySelectorAll("[data-vykop]").forEach(b=>b.addEventListener("click",()=>{ const k = vyListe(s).find(x=>x.id===b.dataset.vykop); if(!k) return; vyMetin(k); const c = kopya(k); c.id = yeniId("vy"); c.taslak = true; c.tarih = todayIso(); c.donemBas = ""; c.donemBit = ""; vyListe(s).push(c); save(); VY_ED = c.id; renderVeliYazi(); }));
     document.querySelectorAll("[data-vysil]").forEach(b=>b.addEventListener("click",()=>armDel(b,()=>{ DB.veliyazi[s.id] = vyListe(s).filter(x=>x.id!==b.dataset.vysil); save(); renderVeliYazi(); toast("Yazı silindi"); })));
     return;
   }
-  const ozelOpt = (y.ozel||[]);
-  const bolHtml = (y.bol||[]).map((k,i)=>{ const b = VY_BOLUMLER.find(x=>x[0]===k), o = ozelOpt.find(z=>z.id===k); const ad = b?b[1]:(o?o.ad:k); const t = b?(y[k]||""):(o?o.t:"");
-    return `<div class="field" style="margin-top:10px"><label for="vy_${k}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>${esc(ad)}</b><span style="margin-left:auto;display:flex;gap:4px"><button class="btn small" type="button" data-vyup="${i}" aria-label="Yukarı">↑</button><button class="btn small" type="button" data-vydn="${i}" aria-label="Aşağı">↓</button><button class="btn small" type="button" data-vyrm="${i}" aria-label="Bölümü çıkar">✕</button></span></label><textarea id="vy_${k}" data-vyt="${k}" rows="${k==="kapanis"?3:5}" style="width:100%">${esc(t)}</textarea></div>`; }).join("");
-  const cikan = VY_BOLUMLER.filter(b=>!(y.bol||[]).includes(b[0]));
+  const d = vyDuzen(), sec = (v,l,cur)=>`<option value="${v}"${String(cur)===String(v)?" selected":""}>${l}</option>`;
   $("panel").innerHTML = `<div class="colhead"><h2>${esc(s.ad)}: veli yazısı</h2><span class="muted">${y.taslak?"Taslak":"Gönderildi olarak işaretli"}</span></div>
     <div class="vy-grid"><div class="vy-form">
       <div class="box"><div class="form"><div class="field"><label for="vyBaslik">Başlık</label><input id="vyBaslik" type="text" value="${esc(y.baslik||"")}"></div><div class="field"><label for="vyTarih">Yazı tarihi</label><input id="vyTarih" type="date" value="${esc(y.tarih||"")}"></div></div>
-        <div class="form" style="margin-top:6px"><div class="field"><label for="vyBas">Dönem başlangıcı</label><input id="vyBas" type="date" value="${esc(y.donemBas||"")}"></div><div class="field"><label for="vyBit">Dönem bitişi</label><input id="vyBit" type="date" value="${esc(y.donemBit||"")}"></div></div>
-        <div class="actions" style="margin-top:8px"><button class="btn small" id="vyYenile" type="button">Taslağı panel verisinden yeniden hazırla</button></div></div>
-      <div class="box">${bolHtml||'<p class="muted">Bölüm yok. Aşağıdan ekleyin.</p>'}
-        <div class="actions" style="margin-top:10px">${cikan.length?`<select id="vyEkSec">${cikan.map(b=>`<option value="${b[0]}">${esc(b[1])}</option>`).join("")}</select><button class="btn small" id="vyEk" type="button">Bölüm ekle</button>`:""}<button class="btn small" id="vyOzelEk" type="button">+ Kendi başlığım</button></div></div>
-      <div class="actions"><button class="btn primary" id="vyKaydet" type="button">Kaydet</button><button class="btn" id="vyGonderildi" type="button">${y.taslak?"Gönderildi olarak işaretle":"Taslağa çevir"}</button><button class="btn" id="vyYazdir" type="button">Yazdır / PDF</button><button class="btn" id="vyWa" type="button">WhatsApp mesajı</button><button class="btn" id="vyKapat" type="button">Listeye dön</button></div>
+        <div class="form" style="margin-top:6px"><div class="field"><label for="vyBas">Dönem başlangıcı (isteğe bağlı)</label><input id="vyBas" type="date" value="${esc(y.donemBas||"")}"></div><div class="field"><label for="vyBit">Dönem bitişi (isteğe bağlı)</label><input id="vyBit" type="date" value="${esc(y.donemBit||"")}"></div></div></div>
+      <div class="box"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><label for="vyMetin"><b>Yazı</b></label><button class="btn small" id="vyBaslikYap" type="button" style="margin-left:auto" title="İmlecin olduğu satırı kalın başlık yapar">Başlık yap</button></div>
+        <textarea id="vyMetin" rows="16" style="width:100%" placeholder="Yazınızı buraya yazın ya da yapıştırın. Boş satır yeni paragraf olur. # ile başlayan satır kalın başlık, - ile başlayan satır madde olur. {öğrenci} ve {veli} otomatik doldurulur.">${esc(vyMetin(y))}</textarea>
+        <p class="hint" id="vySayac" style="margin:6px 0 0"></p>
+        <details style="margin-top:8px"><summary><b>Sayfa düzeni</b></summary><div class="form" style="margin-top:8px">
+          <div class="field"><label for="vdBoyut">Yazı boyutu</label><select id="vdBoyut">${[10,10.5,11,12].map(v=>sec(v,String(v).replace(".",",")+" pt",d.boyut)).join("")}</select></div>
+          <div class="field"><label for="vdAralik">Satır aralığı</label><select id="vdAralik">${sec(1.3,"Sıkı (1,3)",d.aralik)}${sec(1.5,"Standart (1,5)",d.aralik)}${sec(1.7,"Ferah (1,7)",d.aralik)}</select></div>
+          <div class="field"><label for="vdKenar">Kenar boşluğu</label><select id="vdKenar">${sec("dar","Dar",d.kenar)}${sec("std","Standart",d.kenar)}${sec("genis","Geniş",d.kenar)}</select></div>
+          <div class="field"><label for="vdHiza">Hizalama</label><select id="vdHiza">${sec("justify","İki yana yaslı",d.hiza)}${sec("left","Sola yaslı",d.hiza)}</select></div>
+          <div class="field"><label for="vdImza">Islak imza boşluğu</label><select id="vdImza">${sec("0","Kapalı",d.imza?1:0)}${sec("1","Açık",d.imza?1:0)}</select></div></div>
+          <p class="hint" style="margin:6px 0 0">Bu ayarlar tüm veli yazıları için kalıcıdır.</p></details></div>
+      <div class="actions"><button class="btn primary" id="vyKaydet" type="button">Kaydet</button><button class="btn" id="vyGonderildi" type="button">${y.taslak?"Gönderildi olarak işaretle":"Taslağa çevir"}</button><button class="btn" id="vyYazdir" type="button">Yazdır / PDF</button><button class="btn" id="vyWa" type="button">WhatsApp mesajı</button><button class="btn" id="vySbKaydet" type="button">Şablon olarak kaydet</button><button class="btn" id="vyKapat" type="button">Listeye dön</button></div>
     </div>
     <div class="vy-onizle"><div class="actions" style="margin-bottom:6px"><b>Ön izleme</b><button class="btn small" id="vyOnizTog" type="button" style="margin-left:auto">${VY_ONIZ?"Gizle":"Göster"}</button></div><iframe class="vy-kagit" id="vyKagit" title="Yazı ön izlemesi"${VY_ONIZ?"":' hidden'}></iframe></div></div>`;
-  const oku = ()=>{ y.baslik = $("vyBaslik").value; y.tarih = $("vyTarih").value||todayIso(); y.donemBas = $("vyBas").value; y.donemBit = $("vyBit").value;
-    document.querySelectorAll("[data-vyt]").forEach(t=>{ const k = t.dataset.vyt; if(VY_BOLUMLER.some(b=>b[0]===k)) y[k] = t.value; else { const o = (y.ozel||[]).find(z=>z.id===k); if(o) o.t = t.value; } }); };
-  const ciz = ()=>{ oku(); const k = $("vyKagit"); if(k) k.srcdoc = PPREV_DOC(sosyalEkle(vyBelge(s,y))); };
+  const oku = ()=>{ y.baslik = $("vyBaslik").value; y.tarih = $("vyTarih").value||todayIso(); y.donemBas = $("vyBas").value; y.donemBit = $("vyBit").value; y.metin = $("vyMetin").value; };
+  const sayac = ()=>{ const fr = $("vyKagit"); const kelime = (y.metin||"").trim() ? (y.metin.trim().split(/\s+/).length) : 0; let sf = 1; try{ const dc = fr.contentDocument; const h = dc && dc.body ? dc.body.scrollHeight : 0; if(h) sf = Math.max(1, Math.ceil((h-4)/(275/25.4*96))); }catch(e){} VY_SAYAC = sf; const e = $("vySayac"); if(e) e.textContent = kelime+" kelime · tahminen "+(sf===1?"tek sayfaya sığıyor":sf+" sayfa oluyor"); };
+  const ciz = ()=>{ oku(); const k = $("vyKagit"); if(!k) return; const bel = PPREV_DOC(sosyalEkle(vyBelge(s,y))).replace("</head>","<style>body{max-width:192mm;margin:0 auto}</style></head>"); k.onload = sayac; k.srcdoc = bel; };
   ciz(); document.querySelectorAll("#panel input,#panel textarea").forEach(e=>e.addEventListener("input",ciz));
   const kaydet = (m)=>{ oku(); y._m = Date.now(); save(); if(m) toast(m); };
+  [["vdBoyut","boyut",v=>+v],["vdAralik","aralik",v=>+v],["vdKenar","kenar",v=>v],["vdHiza","hiza",v=>v],["vdImza","imza",v=>v==="1"]].forEach(([i,k,f])=>$(i).addEventListener("change",()=>{ vyDuzenYaz(k,f($(i).value)); ciz(); }));
+  $("vyBaslikYap").addEventListener("click",()=>{ const t = $("vyMetin"); const v = t.value, p = t.selectionStart; const bas = v.lastIndexOf("\n",p-1)+1; let son = v.indexOf("\n",p); if(son<0) son = v.length; const satir = v.slice(bas,son); const yeni = /^#\s+/.test(satir) ? satir.replace(/^#\s+/,"") : "# "+satir.replace(/^[-•*]\s+/,""); t.value = v.slice(0,bas)+yeni+v.slice(son); t.focus(); t.setSelectionRange(bas+yeni.length,bas+yeni.length); ciz(); });
   $("vyKaydet").addEventListener("click",()=>kaydet("Yazı kaydedildi"));
   $("vyKapat").addEventListener("click",()=>{ kaydet(); VY_ED = null; renderVeliYazi(); });
   $("vyGonderildi").addEventListener("click",()=>{ oku(); y.taslak = !y.taslak; y._m = Date.now(); save(); renderVeliYazi(); toast(y.taslak?"Taslağa çevrildi":"Gönderildi olarak işaretlendi"); });
   $("vyOnizTog").addEventListener("click",()=>{ VY_ONIZ = !VY_ONIZ; $("vyKagit").hidden = !VY_ONIZ; $("vyOnizTog").textContent = VY_ONIZ?"Gizle":"Göster"; });
   $("vyYazdir").addEventListener("click",()=>{ oku(); save(); PRINT_AD = null; doPrint(vyBelge(s,y),"portrait",{sayfaNo:true}); });
+  $("vySbKaydet").addEventListener("click",async()=>{ oku(); if(!y.metin.trim()){ toast("Önce yazıyı yazın"); return; } const r = await formSor("Şablon olarak kaydet","Bu yazı, yeni yazı başlatırken seçebileceğiniz bir şablon olur.",[{id:"ad",etiket:"Şablon adı",ph:"Aylık bilgilendirme"}],"Kaydet"); if(!r||!String(r.ad||"").trim()) return; vySablonlar().push({id:yeniId("vs"), ad:String(r.ad).trim(), metin:y.metin}); save(); toast("Şablon kaydedildi"); });
   $("vyWa").addEventListener("click",()=>{ oku(); save(); const bg = modalAc(`<h3 style="margin:0 0 8px">Veliye mesaj</h3><p class="hint" style="margin:0 0 8px">Önce “Yazdır / PDF” ile yazıyı PDF olarak kaydedin, sonra bu mesajla birlikte gönderin.</p><div class="field"><label for="vmMetin">Mesaj (düzenleyebilirsiniz)</label><textarea id="vmMetin" rows="8" style="width:100%">${esc(vyMesaj(s,y))}</textarea></div><div class="actions" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" id="vmWa" type="button">WhatsApp'ta aç</button><button class="btn" id="vmKopya" type="button">Kopyala</button><button class="btn" id="vmKapat" type="button">Kapat</button></div>`);
     const q = i=>bg.querySelector("#"+i); q("vmWa").addEventListener("click",()=>{ gnAc(onayWa(s.veliTel||s.tel||"", q("vmMetin").value)); bg.remove(); }); q("vmKopya").addEventListener("click",async()=>{ try{ await navigator.clipboard.writeText(q("vmMetin").value); toast("Mesaj kopyalandı"); }catch(e){ q("vmMetin").select(); } }); q("vmKapat").addEventListener("click",()=>bg.remove()); });
-  $("vyYenile").addEventListener("click",async()=>{ if(!(await onayAl("Taslağı yeniden hazırla","Bölümlerdeki yazdıklarınız panel verisinden hazırlanan metinle değişir.","Yeniden hazırla"))) return; oku(); Object.assign(y, vyTaslak(s,y.donemBas,y.donemBit)); save(); renderVeliYazi(); });
-  const yer = (i,d)=>{ oku(); const b = y.bol; const j = i+d; if(j<0||j>=b.length) return; [b[i],b[j]] = [b[j],b[i]]; save(); renderVeliYazi(); };
-  document.querySelectorAll("[data-vyup]").forEach(b=>b.addEventListener("click",()=>yer(+b.dataset.vyup,-1)));
-  document.querySelectorAll("[data-vydn]").forEach(b=>b.addEventListener("click",()=>yer(+b.dataset.vydn,1)));
-  document.querySelectorAll("[data-vyrm]").forEach(b=>b.addEventListener("click",()=>{ oku(); y.bol.splice(+b.dataset.vyrm,1); save(); renderVeliYazi(); }));
-  if($("vyEk")) $("vyEk").addEventListener("click",()=>{ oku(); y.bol.push($("vyEkSec").value); save(); renderVeliYazi(); });
-  $("vyOzelEk").addEventListener("click",()=>{ oku(); const ad = prompt("Bölüm başlığı"); if(!ad||!ad.trim()) return; const id = yeniId("vb"); (y.ozel = y.ozel||[]).push({id, ad:ad.trim(), t:""}); y.bol.push(id); save(); renderVeliYazi(); });
 }
 
 /* ---- v3.25.0: seans günlüğü (bölünmüş form, görev takibi, A4 seans kartları) ---- */
@@ -8287,6 +8294,7 @@ function onayBagla(){
 
 /* ---------- Güvenlik arayüzü, yedek dosyası, sürüm geçmişi, giriş ekranı ---------- */
 const SURUM_NOTLARI = [
+  {v:"3.26.1", t:"4 Aralık 2026", n:"Veli yazısı düz yazıya çevrildi: bölüm kutuları ve otomatik taslak kalktı; tek yazı kutusu (boş satır = paragraf, # ile başlık, - ile madde, Başlık yap düğmesi), {öğrenci} ve {veli} otomatik doldurma, şablon olarak kaydet / şablondan başla, kelime sayısı ve sayfa göstergesi. Sayfa düzeni ayarları: yazı boyutu, satır aralığı, kenar boşluğu, iki yana yaslı/sola yaslı, ıslak imza boşluğu. Çıktı iki yana yaslı, başlıklar kalın."},
   {v:"3.26.0", t:"4 Aralık 2026", n:"Veli bilgilendirme yazısı: Öğrenci dosyası > Veli yazısı. Panel verisinden (seanslar, görevler) samimi ve saygılı bir taslak hazırlanır ya da kendi yazınız eklenir; bölümler ayrı kutularda düzenlenir, sıralanır, eklenir/çıkarılır, kendi başlığınızı ekleyebilirsiniz. Yazı tarihi ve dönem değişir; canlı A4 ön izleme; antetli logolu PDF/yazdır; WhatsApp kısa mesajı; öğrenci başına periyot ve Bugün hatırlatması; yazı arşivi."},
   {v:"3.25.0", t:"24 Kasım 2026", n:"Seans günlüğü yenilendi: form bölündü (odak, gözlem, kararlar ve görevler, süre, sonraki plan); görev takibi (önceki seanslardan açık görevler işaretlenir); seanslar açılır kapanır kartlar; yeni A4 çıktı: antetli, logolu, seans kartları, sayfa numarası, Koç dosyası ve Veli bilgilendirme özeti, kapsam (tümü, son 3/5, tarih aralığı, seçtiklerim), ayrıntılı ya da özet."},
   {v:"3.24.0", t:"15 Kasım 2026", n:"Ödeme sıklığı: öğrenci kartında Haftalık ya da Toplu (2–6 haftada bir, varsayılan 4) seçilir. Toplu öğrencide dersler yine haftalık girilir; her 4 ders haftasında bir dönem tamamlanır, Bugün’de ‘Toplu ödeme talebi zamanı’ çıkar, açık dönemdeki haftalar gecikmiş sayılmaz. Ödeme takibinde dönem tablosu, tahsilatı en eski haftadan düşen ‘Tahsilatı kaydet’, Geri al ve veliye talep mesajı eklendi. Tahsilat kısmi olabilir, kalan borç devam eder."},
